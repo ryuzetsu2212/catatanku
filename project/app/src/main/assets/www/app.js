@@ -1,4 +1,4 @@
-/* CatatanKu v1.0.0 - offline notes */
+/* CatatanKu v1.11.0 - offline notes */
 (function(){
 "use strict";
 var LS_KEY = "catatanku_v1";
@@ -33,6 +33,7 @@ function save(){
 function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
 function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,
   function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+function normalizeNewlines(s){ return String(s==null?"":s).replace(/\r\n?/g, "\n"); }
 
 /* ---------- helpers ---------- */
 function $(id){ return document.getElementById(id); }
@@ -402,7 +403,7 @@ function moveSelectedTo(fid){
   if(isTrash){
     var moved = [];
     state.trash = state.trash.filter(function(t){
-      if(ids.indexOf(t.id)>=0){ moved.push(t); return false; }
+      if(ids.indexOf(t.id)>=0 && !(t.folderId===SECRET_FOLDER_ID && !secretUnlocked)){ moved.push(t); return false; }
       return true;
     });
     moved.forEach(function(t){
@@ -412,7 +413,7 @@ function moveSelectedTo(fid){
   } else {
     ids.forEach(function(id){
       var n = state.notes.find(function(x){ return x.id===id; });
-      if(n){ n.folderId = fid; n.updated = Date.now(); }
+      if(n && !(n.folderId===SECRET_FOLDER_ID && !secretUnlocked)){ n.folderId = fid; n.updated = Date.now(); }
     });
   }
   exitSelectMode();
@@ -430,7 +431,7 @@ $("btn-exp-sel").addEventListener("click", function(){
   var items = [];
   ids.forEach(function(id){
     var n = src.find(function(x){ return x.id===id; });
-    if(n) items.push({title:n.title||"", body:n.body||""});
+    if(n && !(n.folderId===SECRET_FOLDER_ID && !secretUnlocked)) items.push({title:n.title||"", body:n.body||""});
   });
   try{ AndroidBridge.exportPdfBulk(JSON.stringify(items)); }
   catch(e){ toast("Gagal ekspor"); }
@@ -636,6 +637,7 @@ function filteredNotes(){
   var q = state.filter.q.trim().toLowerCase();
   if(state.filter.folder===TRASH_ID){
     return state.trash.filter(function(n){
+      if(n.folderId===SECRET_FOLDER_ID && !secretUnlocked) return false;
       if(q && (n.title+" "+n.body).toLowerCase().indexOf(q)<0) return false;
       return true;
     }).sort(function(a,b){ return b.deletedAt - a.deletedAt; });
@@ -716,13 +718,26 @@ function renderHome(){
     el.className = "note-card" + (n.pinned?" pinned":"") + (n.isLink?" link-card":"") +
       (selectMode ? " selectable" + (selectedIds[n.id] ? " selected" : "") : "");
     el.style.setProperty("--i", i);
-    var preview = n.body.length>140 ? n.body.slice(0,140)+"…" : n.body;
+    var previewSrc = normalizeNewlines(n.body);
+    if(n.title && previewSrc){
+      var nl = previewSrc.indexOf("\n");
+      if(nl > -1){
+        var firstLn = previewSrc.slice(0, nl).trim();
+        var titleBase = n.title.slice(-1)==="…" ? n.title.slice(0, -1) : n.title;
+        if(firstLn === n.title || (n.title.slice(-1)==="…" && firstLn.indexOf(titleBase)===0)){
+          previewSrc = previewSrc.slice(nl + 1).replace(/^\n+/, "");
+        }
+      } else if(previewSrc.trim() === n.title.trim()){
+        previewSrc = "";
+      }
+    }
+    var preview = previewSrc.length>160 ? previewSrc.slice(0,160)+"…" : previewSrc;
     var titleHTML = n.isLink
       ? '<div class="link-row"><div><div class="note-title">'+esc(n.title||domainOf(n.body))+'</div>'+
         '<div class="link-url">🔗 '+esc(n.body)+'</div></div>'+
         '<button class="open-link" data-url="'+esc(n.body)+'" aria-label="Buka link">↗</button></div>'
       : '<div class="note-title">'+esc(n.title||"(Tanpa judul)")+'</div>'+
-        (n.body?'<div class="note-body">'+esc(preview)+'</div>':"");
+        (preview?'<div class="note-body">'+esc(preview)+'</div>':"");
     var isTrash = state.filter.folder===TRASH_ID;
     el.innerHTML =
       (n.pinned?'<span class="note-pin">📌</span>':"")+
@@ -934,7 +949,7 @@ function persistEditor(silent){
 }
 $("btn-save").addEventListener("click", function(){
   persistEditor(false);
-  $("ed-meta").textContent = "Diubah "+fmtDate(Date.now());
+  renderEdMeta(editingId ? state.notes.find(function(x){return x.id===editingId;}) : null);
 });
 $("btn-pin").addEventListener("click", function(){
   persistEditor(true);
@@ -1008,83 +1023,84 @@ function flyToMascot(done){
 }
 
 /* ---------- chat bar: satu input untuk catatan & link ---------- */
-function quickAdd(){
+function autoGrowChat(){
   var inp = $("chat-input");
-  var text = inp.value.trim();
-  if(!text) return;
+  if(!inp) return;
+  inp.style.height = "auto";
+  if(inp.value) inp.style.height = Math.min(inp.scrollHeight, 128) + "px";
+}
+
+function quickAdd(rawText){
+  var inp = $("chat-input");
+  var fromShare = (typeof rawText === "string");
+  var text = normalizeNewlines(fromShare ? rawText : inp.value).replace(/^\n+|\s+$/g, "");
+  if(!text.trim()) return;
   var now = Date.now();
+  var trimmed = text.trim();
+  var nonEmptyLines = text.split("\n").map(function(l){ return l.trim(); }).filter(Boolean);
   var urls = extractURLs(text);
-  var emails = urls.length ? [] : extractEmails(text);
-  var note, emailCount = 0;
+  var isSingleLink = urls.length === 1 && (
+    isURL(trimmed) ||
+    nonEmptyLines.length === 1 ||
+    (nonEmptyLines.length === 2 && (isURL(nonEmptyLines[0]) || isURL(nonEmptyLines[1])))
+  );
+  var isOnlyEmail = !isSingleLink && isEmail(trimmed);
+  var note, msg;
   var inSecret = listVisible && !searchMode &&
     state.filter.folder===SECRET_FOLDER_ID && secretUnlocked;
-  if(emails.length && !inSecret){
+  if(isOnlyEmail && !inSecret){
     var ef = findOrCreateEmailFolder();
-    var made = [], pendingLabel = "";
-    text.split("\n").forEach(function(line){
-      var ems = extractEmails(line);
-      if(ems.length){
-        var clean = line;
-        ems.forEach(function(e2){ clean = clean.split(e2).join(" "); });
-        clean = clean.replace(/#(\s*#)+/g," ").replace(/\s+/g," ").replace(/^[\s\-:,;|]+|[\s\-:,;|]+$/g,"").trim();
-        ems.forEach(function(em){
-          made.push({ email: em, label: clean || pendingLabel });
-        });
-        pendingLabel = "";
-      } else if(line.trim()){
-        pendingLabel = line.trim();
-      }
-    });
-    if(!made.length) emails.forEach(function(em){ made.push({ email: em, label: "" }); });
-    made.forEach(function(m){
-      state.notes.push({ id:uid(), title: m.label || m.email, body: m.email,
-        folderId: ef.id, pinned:false, created:now, updated:now, isLink:false });
-    });
+    note = { id:uid(), title: trimmed, body: trimmed,
+      folderId: ef.id, pinned:false, created:now, updated:now, isLink:false };
     state.filter.folder = ef.id;
-    note = null; emailCount = made.length;
-  } else if(emails.length && inSecret){
-    var em2 = emails[0];
-    var restE2 = text.replace(em2,"").trim();
-    note = { id:uid(), title: restE2 || em2, body:em2,
+    msg = "Email tersimpan di folder Email 📧";
+  } else if(isOnlyEmail && inSecret){
+    note = { id:uid(), title: trimmed, body: trimmed,
       folderId:SECRET_FOLDER_ID, pinned:false, created:now,
       updated:now, isLink:false };
-  } else if(urls.length && !inSecret){
+    msg = "Catatan tersimpan ✓";
+  } else if(isSingleLink && !inSecret){
     var u = urls[0];
-    var rest = text.replace(u,"").trim();
+    var rest = trimmed.replace(u,"").trim();
     var df = findOrCreateDomainFolder(u);
     note = { id:uid(), title: rest || domainOf(u), body:u,
       folderId:df.id, pinned:false, created:now, updated:now, isLink:true };
     state.filter.folder = df.id;
-  } else if(urls.length && inSecret){
+    msg = "Link tersimpan di folder "+df.name+" 🔗";
+  } else if(isSingleLink && inSecret){
     var u2 = urls[0];
-    var rest2 = text.replace(u2,"").trim();
+    var rest2 = trimmed.replace(u2,"").trim();
     note = { id:uid(), title: rest2 || u2, body:u2,
       folderId:SECRET_FOLDER_ID, pinned:false, created:now,
       updated:now, isLink:true };
+    msg = "Catatan tersimpan ✓";
   } else {
-    /* catatan biasa -> folder yang sedang dibuka, atau folder Catatan */
+    /* catatan biasa & multi-baris -> simpan utuh sebagai 1 catatan */
     var targetId = inSecret ? SECRET_FOLDER_ID :
       (listVisible && !searchMode &&
-       state.filter.folder!=="all" && state.filter.folder!=="pinned")
+       state.filter.folder!=="all" && state.filter.folder!=="pinned" && state.filter.folder!==TRASH_ID)
       ? state.filter.folder : ensureCatatanFolder().id;
-    var firstLine = text.split("\n")[0];
+    var firstLine = nonEmptyLines[0] || trimmed;
     note = { id:uid(),
       title: firstLine.length>60 ? firstLine.slice(0,60)+"…" : firstLine,
       body:text, folderId:targetId, pinned:false, created:now,
       updated:now, isLink:false };
+    var tf = folderById(targetId);
+    msg = tf ? "Catatan tersimpan di folder "+tf.name+" ✓" : "Catatan tersimpan ✓";
   }
-  if(note) state.notes.push(note);
-  save(); inp.value = "";
-  var msg = urls.length
-    ? "Link tersimpan di folder "+folderById(note.folderId).name+" 🔗"
-    : emailCount ? emailCount+" email tersimpan di folder Email 📧"
-    : "Catatan tersimpan ✓";
+  state.notes.push(note);
+  save();
+  if(!fromShare){ inp.value = ""; autoGrowChat(); }
   flyToMascot(function(){ renderHome(); toast(msg); });
 }
 
-$("chat-send").addEventListener("click", quickAdd);
+$("chat-send").addEventListener("click", function(){ quickAdd(); });
+$("chat-input").addEventListener("input", autoGrowChat);
 $("chat-input").addEventListener("keydown", function(e){
-  if(e.key === "Enter") quickAdd();
+  if(e.key === "Enter" && (e.ctrlKey || e.metaKey)){
+    e.preventDefault();
+    quickAdd();
+  }
 });
 
 
@@ -1150,7 +1166,24 @@ function bioAuth(cb){
   try { AndroidBridge.bioAuth(); }
   catch(e){ window.__bioCb = null; cb(false, "bridge"); }
 }
-function pinDigest(pin, salt){ return sha256(salt+"|"+pin); }
+var PIN_ITER = 10000;
+function pinDigest(pin, salt, iter){
+  var rounds = iter && iter > 1 ? iter : 1;
+  var h = sha256(salt+"|"+pin);
+  for(var i=1; i<rounds; i++) h = sha256(salt+"|"+h);
+  return h;
+}
+function verifyPin(pin){
+  if(!state.secret || !state.secret.pinHash) return false;
+  var iter = state.secret.pinIter || 1;
+  if(pinDigest(pin, state.secret.salt, iter) !== state.secret.pinHash) return false;
+  if(iter < PIN_ITER){
+    state.secret.pinIter = PIN_ITER;
+    state.secret.pinHash = pinDigest(pin, state.secret.salt, PIN_ITER);
+    save();
+  }
+  return true;
+}
 function autoPinSubmit(inputId){
   var inp = $(inputId); if(!inp) return;
   inp.addEventListener("input", function(){
@@ -1183,7 +1216,7 @@ function openPinDialog(){
     bioBtn,
     "Buka", function(){
       var v = $("pin-code").value.replace(/\D/g,"");
-      if(pinDigest(v, state.secret.salt)===state.secret.pinHash){
+      if(verifyPin(v)){
         secretUnlocked = true; showSecretFolder();
       } else {
         toast("PIN salah, coba lagi");
@@ -1208,7 +1241,6 @@ function migrateLegacyTotp(){
     '<div class="totp-row"><input id="totp-code" class="dialog-totp" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="\u2022\u2022\u2022\u2022\u2022\u2022"><button class="totp-paste-btn" id="totp-paste" aria-label="Tempel dari clipboard">\uD83D\uDCCB</button></div>',
     "Lanjut", function(){
       if(totpVerify(state.secret.totp, $("totp-code").value)){
-        state.secret.totp = null; save();
         setupPinLock();
       } else { toast("Kode salah"); setTimeout(migrateLegacyTotp, 350); }
     });
@@ -1238,7 +1270,7 @@ function setupPinLock2(pin1, onDone){
 }
 function finishPinSetup(pin, onDone){
   var salt = uid()+uid()+Date.now().toString(36);
-  state.secret = { pinHash:pinDigest(pin, salt), salt:salt, bio:false, totp:null };
+  state.secret = { pinHash:pinDigest(pin, salt, PIN_ITER), pinIter:PIN_ITER, salt:salt, bio:false, totp:null };
   save();
   secretUnlocked = true;
   if(onDone){ onDone(true); toast("Folder Rahasia aktif \uD83D\uDD12"); return; }
@@ -1278,7 +1310,7 @@ function openPinInline(onDone){
     '<input id="pin-code" class="dialog-totp" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="\u2022\u2022\u2022\u2022\u2022\u2022">',
     "Buka", function(){
       var v = $("pin-code").value.replace(/\D/g,"");
-      if(pinDigest(v, state.secret.salt)===state.secret.pinHash){
+      if(verifyPin(v)){
         secretUnlocked = true;
         renderDrawerFolders(); renderStats(); onDone(true);
       } else { toast("PIN salah"); onDone(false); }
@@ -1294,7 +1326,7 @@ function openSecretReset(){
       '<input id="pin-code" class="dialog-totp" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="\u2022\u2022\u2022\u2022\u2022\u2022">',
       "Lanjut", function(){
         var v = $("pin-code").value.replace(/\D/g,"");
-        if(pinDigest(v, state.secret.salt)===state.secret.pinHash) setupPinLock();
+        if(verifyPin(v)) setupPinLock();
         else toast("PIN salah");
       });
     autoPinSubmit("pin-code");
@@ -1372,13 +1404,22 @@ $("restore-file").addEventListener("change", function(e){
         d.notes.length+" catatan dan "+((d.folders||[]).length)+
         " folder akan MENGGANTIKAN data saat ini.", "Pulihkan",
         function(){
-          state.notes = d.notes; state.folders = d.folders||[];
+          state.notes = d.notes; state.folders = Array.isArray(d.folders) ? d.folders : [];
           state.secret = (d.secret&&typeof d.secret==="object") ? d.secret : {pinHash:null,salt:null,bio:false,totp:null};
-          state.trash = d.trash||[];
+          state.trash = Array.isArray(d.trash) ? d.trash : [];
           state.mascot = d.mascot||0;
           state.sort = d.sort||"baru";
-          secretUnlocked = false;
+          secretUnlocked = false; listVisible = false; searchMode = false; searchOpen = false;
+          if(selectMode) exitSelectMode();
+          var si = $("search-input"); if(si) si.value = "";
+          $("searchbar").classList.add("hidden");
           state.filter = {q:"", folder:"all"};
+          migrateLinkFolder();
+          var cf = ensureCatatanFolder();
+          ensureSecretFolder();
+          state.notes.forEach(function(n){
+            if(!n.isLink && !n.folderId) n.folderId = cf.id;
+          });
           save(); renderAll(); toast("Backup dipulihkan ✓");
         });
     }catch(err){ toast("File backup tidak valid"); }
@@ -1394,7 +1435,7 @@ $("btn-about").addEventListener("click", function(){
   closeDrawer();
   openDialog("Tentang CatatanKu",
     "<p style='font-size:14px;line-height:1.7;color:var(--muted)'>"+
-    "CatatanKu v1.0.0<br>Catatan offline yang ringan dan cepat.<br><br>"+
+    "CatatanKu v1.11.0<br>Catatan offline yang ringan dan cepat.<br><br>"+
     "Tanpa login · tanpa iklan · tanpa server.<br>"+
     "Semua data tersimpan di perangkatmu.</p>", "Tutup", null);
 });
@@ -1428,7 +1469,7 @@ $("ob-next").addEventListener("click", function(){
 $("ob-skip").addEventListener("click", finishOb);
 
 /* ---------- init ---------- */
-function renderAll(){ renderHome(); }
+function renderAll(){ renderMascot(); renderDrawerFolders(); renderStats(); renderHome(); }
 load();
 if(!state.secret || typeof state.secret!=="object") state.secret = {pinHash:null,salt:null,bio:false,totp:null};
 if(!Array.isArray(state.trash)) state.trash = [];
@@ -1452,17 +1493,55 @@ if(state.onboarded){
   $("onboarding").classList.remove("hidden");
   renderOb();
 }
+/* simpan otomatis saat app ke background */
+window.__flushEditor = function(){
+  if(!$("view-editor").classList.contains("off-right")) persistEditor(true);
+};
+document.addEventListener("visibilitychange", function(){
+  if(document.hidden) window.__flushEditor();
+});
+window.addEventListener("pagehide", function(){ window.__flushEditor(); });
+/* tombol Back Android: tutup dialog / drawer / mode pilih / pencarian / folder dulu */
+window.__handleBack = function(){
+  if(!$("dialog-wrap").classList.contains("hidden")){
+    var cb = dlgCancelCb; closeDialog(); if(cb) cb();
+    return true;
+  }
+  if($("drawer").classList.contains("open")){
+    closeDrawer();
+    return true;
+  }
+  if(!$("view-editor").classList.contains("off-right")){
+    return false;
+  }
+  if(selectMode){
+    exitSelectMode(); renderHome();
+    return true;
+  }
+  if(searchOpen){
+    searchOpen = false;
+    $("searchbar").classList.add("hidden");
+    $("search-input").value = "";
+    state.filter.q = "";
+    searchMode = false;
+    renderHome();
+    return true;
+  }
+  if(listVisible){
+    goHome();
+    return true;
+  }
+  return false;
+};
 /* terima teks dari menu Bagikan aplikasi lain */
 window.__onSharedText = function(text){
-  text = (text||"").trim();
-  if(!text) return;
+  text = normalizeNewlines(text).replace(/^\n+|\s+$/g, "");
+  if(!text.trim()) return;
   if(!$("view-editor").classList.contains("off-right")) showHome();
   secretUnlocked = false; listVisible = false; searchMode = false;
   state.filter.folder = "all"; state.filter.q = "";
   renderHome();
-  $("chat-input").value = text;
-  setTimeout(function(){ quickAdd(); }, 120);
+  setTimeout(function(){ quickAdd(text); }, 120);
 };
-renderMascot();
 renderAll();
 })();

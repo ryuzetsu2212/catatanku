@@ -1,17 +1,23 @@
 #!/bin/bash
 set -e
 set -o pipefail
-APP=~/workspace/catatanku-app
-PROJECT=$APP/project
-BUILD=$APP/build
-TOOLS=~/workspace/grabvideo-app/tools
-BT=$TOOLS/bt/android-14
-PLAT=$TOOLS/plat/android-34/android.jar
-LIBS=~/workspace/grabvideo-app/libs
-export JAVA_HOME=~/workspace/grabvideo-app/tools/jdk-17.0.11+9
-export PATH=$JAVA_HOME/bin:$PATH
+APP="$(cd "$(dirname "$0")" && pwd)"
+PROJECT="$APP/project"
+BUILD="$APP/build"
+SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/opt/android-sdk}}"
+TOOLS="${TOOLS_DIR:-$HOME/workspace/grabvideo-app/tools}"
+BT="${BUILD_TOOLS_DIR:-$( [ -d "$TOOLS/bt/android-14" ] && echo "$TOOLS/bt/android-14" || echo "$SDK/build-tools/34.0.0" )}"
+PLAT="${ANDROID_JAR:-$( [ -f "$TOOLS/plat/android-34/android.jar" ] && echo "$TOOLS/plat/android-34/android.jar" || echo "$SDK/platforms/android-34/android.jar" )}"
+LIBS="${LIBS_DIR:-$HOME/workspace/grabvideo-app/libs}"
+KOTLINC="${KOTLINC_BIN:-$(command -v kotlinc || echo "$TOOLS/kotlinc/bin/kotlinc")}"
+KEYSTORE="${KEYSTORE_PATH:-$HOME/workspace/grabvideo-app/debug.keystore}"
+KS_PASS="${KEYSTORE_PASS:-pass:android}"
+if [ -d "$TOOLS/jdk-17.0.11+9" ]; then
+  export JAVA_HOME="$TOOLS/jdk-17.0.11+9"
+  export PATH="$JAVA_HOME/bin:$PATH"
+fi
 
-rm -rf $BUILD
+rm -rf "$BUILD"
 mkdir -p $BUILD/gen $BUILD/classes $BUILD/dex
 
 echo "=== aapt2 compile ==="
@@ -31,7 +37,7 @@ echo "=== kotlinc ==="
 find $PROJECT/app/src/main/java -name "*.kt" > $BUILD/sources.txt
 find $BUILD/gen -name "*.java" >> $BUILD/sources.txt
 CP="$PLAT:$LIBS/kotlin-stdlib.jar"
-$TOOLS/kotlinc/bin/kotlinc -cp "$CP" -d $BUILD/classes @$BUILD/sources.txt 2>&1 | head -20
+"$KOTLINC" -cp "$CP" -d $BUILD/classes @$BUILD/sources.txt 2>&1 | head -20
 
 echo "=== d8 ==="
 $BT/d8 --lib $PLAT \
@@ -47,7 +53,7 @@ echo "=== zipalign ==="
 $BT/zipalign -f 4 $BUILD/app-unsigned.apk $BUILD/app-aligned.apk
 
 echo "=== apksigner ==="
-$BT/apksigner sign --ks ~/workspace/grabvideo-app/debug.keystore --ks-pass pass:android \
+$BT/apksigner sign --ks "$KEYSTORE" --ks-pass "$KS_PASS" \
   --out $BUILD/CatatanKu-v1.11.0.apk $BUILD/app-aligned.apk
 
 echo "=== verify ==="

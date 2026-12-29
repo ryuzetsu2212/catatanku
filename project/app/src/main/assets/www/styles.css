@@ -1,4 +1,4 @@
-/* CatatanKu v1.0.0 */
+/* CatatanKu v1.11.0 */
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 :root{--ease:cubic-bezier(.16,1,.3,1)}
 html[data-theme="dark"]{
@@ -89,13 +89,14 @@ input,textarea,select{user-select:text;-webkit-user-select:text}
 
 /* ---------- chat bar ---------- */
 .chatbar{margin:2px 12px calc(14px + env(safe-area-inset-bottom));
-  display:flex;gap:4px;align-items:center;flex:none;
-  background:var(--bg2);border:1px solid var(--line);border-radius:999px;
-  padding:6px 6px 6px 4px;box-shadow:var(--shadow);
+  display:flex;gap:4px;align-items:flex-end;flex:none;
+  background:var(--bg2);border:1px solid var(--line);border-radius:28px;
+  padding:6px 6px 6px 10px;box-shadow:var(--shadow);
   animation:rise .5s var(--ease) backwards}
-.chatbar input{flex:1;background:none;border:none;outline:none;color:var(--text);
-  font-size:15px;padding:10px 8px;font-family:inherit;min-width:0}
-.chatbar input::placeholder{color:var(--muted)}
+.chatbar textarea{flex:1;background:none;border:none;outline:none;color:var(--text);
+  font-size:15px;line-height:1.45;padding:12px 6px;font-family:inherit;min-width:0;
+  resize:none;max-height:128px;overflow-y:auto}
+.chatbar textarea::placeholder{color:var(--muted)}
 #chat-send{flex:none;width:46px;height:46px;border-radius:50%;border:none;cursor:pointer;
   background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;
   display:flex;align-items:center;justify-content:center;
@@ -115,7 +116,8 @@ input,textarea,select{user-select:text;-webkit-user-select:text}
 .note-pin{position:absolute;top:10px;right:12px;font-size:14px}
 .note-title{font-size:16px;font-weight:700;margin-bottom:4px;padding-right:24px;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.note-body{font-size:14px;color:var(--muted);line-height:1.45;max-height:62px;overflow:hidden;
+.note-body{font-size:14px;color:var(--muted);line-height:1.45;max-height:64px;overflow:hidden;
+  white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;
   display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
 .note-foot{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:11px;color:var(--muted)}
 .note-folder{padding:3px 10px;border-radius:999px;font-weight:700;font-size:10px;color:#fff}
@@ -194,8 +196,8 @@ html[data-theme="dark"] #view-home{
 @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
 
 /* ---------- editor ---------- */
-.editor-wrap{flex:1;display:flex;flex-direction:column;padding:20px 18px 16px;gap:12px;overflow:hidden}
-.folder-chip{position:relative;display:inline-flex;align-items:center;gap:8px;
+.editor-wrap{flex:1;display:flex;flex-direction:column;padding:20px 18px 16px;gap:12px;overflow-y:auto;min-height:0}
+.folder-chip{position:relative;display:inline-flex;align-items:center;gap:8px;flex:none;align-self:flex-start;
   background:var(--chip);border:1px solid var(--line);border-radius:999px;
   padding:8px 14px 8px 12px;max-width:100%}
 .folder-chip .dot{width:10px;height:10px;border-radius:50%;flex:none}
@@ -203,13 +205,13 @@ html[data-theme="dark"] #view-home{
   overflow:hidden;text-overflow:ellipsis;max-width:170px}
 .chip-chev{flex:none;color:var(--muted)}
 .folder-select-cover{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
-.ed-title{background:none;border:none;outline:none;color:var(--text);font-size:26px;font-weight:800;
+.ed-title{flex:none;background:none;border:none;outline:none;color:var(--text);font-size:26px;font-weight:800;
   padding:4px 2px;font-family:inherit;letter-spacing:-.3px}
 .ed-title::placeholder{color:var(--muted);opacity:.6}
-.ed-meta{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.ed-meta{flex:none;font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
 .ed-words{opacity:.75}
-.ed-body{flex:1;background:none;border:none;outline:none;resize:none;color:var(--text);
-  font-size:16px;line-height:1.65;font-family:inherit;padding:4px 2px}
+.ed-body{flex:1 0 auto;background:none;border:none;outline:none;resize:none;color:var(--text);
+  font-size:16px;line-height:1.65;font-family:inherit;padding:4px 2px;overflow:hidden;min-height:200px}
 .ed-body::placeholder{color:var(--muted);opacity:.6}
 
 /* ---------- drawer ---------- */

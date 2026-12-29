@@ -90,8 +90,10 @@ class MainActivity : Activity() {
     }
 
     private fun deliverSharedText(text: String) {
-        val esc = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
-        webView.evaluateJavascript("window.__onSharedText && window.__onSharedText(\"" + esc + "\")", null)
+        val quoted = org.json.JSONObject.quote(text)
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        webView.evaluateJavascript("window.__onSharedText && window.__onSharedText($quoted)", null)
     }
 
     @Deprecated("Tetap dipakai untuk hasil file chooser")
@@ -106,18 +108,36 @@ class MainActivity : Activity() {
 
     private var lastBackPress = 0L
 
+    private fun exitApp() {
+        super.onBackPressed()
+    }
+
+    override fun onPause() {
+        if (::webView.isInitialized) {
+            webView.evaluateJavascript("window.__flushEditor && window.__flushEditor()", null)
+        }
+        super.onPause()
+    }
+
     override fun onBackPressed() {
-        if (::webView.isInitialized && webView.canGoBack()) {
-            webView.goBack()
+        if (::webView.isInitialized) {
+            webView.evaluateJavascript("window.__handleBack ? window.__handleBack() : false") { res ->
+                if (res == "true") return@evaluateJavascript
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                    return@evaluateJavascript
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastBackPress < 2000) {
+                    exitApp()
+                } else {
+                    lastBackPress = now
+                    Toast.makeText(this, "Tekan sekali lagi untuk keluar", Toast.LENGTH_SHORT).show()
+                }
+            }
             return
         }
-        val now = System.currentTimeMillis()
-        if (now - lastBackPress < 2000) {
-            super.onBackPressed()
-        } else {
-            lastBackPress = now
-            Toast.makeText(this, "Tekan sekali lagi untuk keluar", Toast.LENGTH_SHORT).show()
-        }
+        super.onBackPressed()
     }
 
     override fun onDestroy() {
@@ -222,15 +242,30 @@ class MainActivity : Activity() {
                         paint.textSize = textSize
                         paint.isFakeBoldText = bold
                         paint.color = android.graphics.Color.BLACK
+                        val maxWidth = right - left
                         var line = ""
+                        fun flushLine() {
+                            canvas.drawText(line, left, y, paint)
+                            y += gap
+                            if (y > ph - 60) newPage()
+                            line = ""
+                        }
                         for (w in text.split(" ")) {
                             val test = if (line.isEmpty()) w else "$line $w"
-                            if (paint.measureText(test) > right - left) {
-                                canvas.drawText(line, left, y, paint)
-                                y += gap
-                                if (y > ph - 60) newPage()
-                                line = w
-                            } else line = test
+                            if (paint.measureText(test) <= maxWidth) {
+                                line = test
+                            } else {
+                                if (line.isNotEmpty()) flushLine()
+                                var rest = w
+                                while (rest.isNotEmpty() && paint.measureText(rest) > maxWidth) {
+                                    val count = paint.breakText(rest, true, maxWidth, null).coerceAtLeast(1)
+                                    canvas.drawText(rest.substring(0, count), left, y, paint)
+                                    y += gap
+                                    if (y > ph - 60) newPage()
+                                    rest = rest.substring(count)
+                                }
+                                line = rest
+                            }
                         }
                         if (line.isNotEmpty()) {
                             canvas.drawText(line, left, y, paint)
@@ -242,7 +277,7 @@ class MainActivity : Activity() {
                     val safeTitle = if (title.isBlank()) "Catatan" else title
                     drawWrapped(safeTitle, 22f, true, 30f)
                     y += 10f
-                    body.split("\n").forEach { para ->
+                    body.replace("\r\n", "\n").replace("\r", "\n").split("\n").forEach { para ->
                         if (para.isBlank()) y += 14f
                         else drawWrapped(para, 14f, false, 20f)
                     }
@@ -302,15 +337,30 @@ class MainActivity : Activity() {
                         paint.textSize = textSize
                         paint.isFakeBoldText = bold
                         paint.color = android.graphics.Color.BLACK
+                        val maxWidth = right - left
                         var line = ""
+                        fun flushLine() {
+                            canvas.drawText(line, left, y, paint)
+                            y += gap
+                            if (y > ph - 60) newPage()
+                            line = ""
+                        }
                         for (w in text.split(" ")) {
                             val test = if (line.isEmpty()) w else "$line $w"
-                            if (paint.measureText(test) > right - left) {
-                                canvas.drawText(line, left, y, paint)
-                                y += gap
-                                if (y > ph - 60) newPage()
-                                line = w
-                            } else line = test
+                            if (paint.measureText(test) <= maxWidth) {
+                                line = test
+                            } else {
+                                if (line.isNotEmpty()) flushLine()
+                                var rest = w
+                                while (rest.isNotEmpty() && paint.measureText(rest) > maxWidth) {
+                                    val count = paint.breakText(rest, true, maxWidth, null).coerceAtLeast(1)
+                                    canvas.drawText(rest.substring(0, count), left, y, paint)
+                                    y += gap
+                                    if (y > ph - 60) newPage()
+                                    rest = rest.substring(count)
+                                }
+                                line = rest
+                            }
                         }
                         if (line.isNotEmpty()) {
                             canvas.drawText(line, left, y, paint)
@@ -324,7 +374,7 @@ class MainActivity : Activity() {
                         val t = o.optString("title", "").ifBlank { "Catatan" }
                         val b = o.optString("body", "")
                         drawWrapped(t, 20f, true, 28f)
-                        b.split("\n").forEach { para ->
+                        b.replace("\r\n", "\n").replace("\r", "\n").split("\n").forEach { para ->
                             if (para.isBlank()) y += 12f
                             else drawWrapped(para, 14f, false, 20f)
                         }
@@ -364,6 +414,7 @@ class MainActivity : Activity() {
             }
         }
 
+        @JavascriptInterface
         fun saveFile(name: String, mime: String, base64Data: String) {
             runOnUiThread {
                 try {
